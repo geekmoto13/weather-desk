@@ -1,10 +1,17 @@
+version: '3.8'
+
 services:
   weather-desk:
-    build: .
+    image: ghcr.io/geekmoto13/weather-desk:latest
+    container_name: weather-desk
     ports:
       - "8765:8765"
+    restart: unless-stopped
     volumes:
       - weather-data:/app/private
-    restart: unless-stopped
+
+    labels:
+      - wud.watch.digest=true
+
 volumes:
   weather-data:
