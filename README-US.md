@@ -10,7 +10,8 @@ everything you save stays on your machine.
 **A collaboration between Shannon (KC1OHT) and Robert (KA6RTL).**
 
 > **Edition:** US, build 29.
-> <!-- Add a screenshot here: ![Screenshot](docs/screenshot.png) -->
+screenshot here: ![Screenshot](docs/screenshot.png)
+
 
 ## What it shows
 

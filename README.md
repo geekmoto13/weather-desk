@@ -12,6 +12,8 @@ station or nearby public observations. The layout and data features are retained
 - **Network access is back.** Start the dashboard with `START-WEATHER-DESK-LAN.bat` (or add `--lan`)
   to open it from a phone or tablet on your home network. See **Network access
   (optional)** at the end of this file. The normal start files remain local-only.
+- **Docker instructions.** A new **Run with Docker (compose)** section explains how to run
+  Weather Desk from the published container image with a compose file or a Portainer stack.
 - **Radio & Space has been rewritten.** It uses the full page width, with compact
   HF and reception panels, a large propagation map, NOAA solar imagery and
   measurement plots. HF forecasts are repaired, destinations can be picked by
@@ -102,6 +104,111 @@ python3 -I -X utf8 -B launch_weather.py --installed-python --open
 
 The `.command` launcher does the same on macOS. Press Ctrl+C or close the console
 to stop. Internet access is needed for weather feeds; saved history stays local.
+
+## Run with Docker (compose)
+
+Weather Desk is also published as a container image, so you can run it on any
+machine with Docker instead of using the Windows start files. The image is
+`ghcr.io/geekmoto13/weather-desk` (tags: `latest` and release versions such as
+`v1.0.0`), built for both amd64 and arm64, so it also runs on a Raspberry Pi.
+
+### With docker compose
+
+1. Install Docker with the Compose plugin (Docker Desktop includes it).
+2. Create a new folder and save this as `docker-compose.yml` inside it:
+
+```yaml
+version: '3.8'
+
+services:
+  weather-desk:
+    image: ghcr.io/geekmoto13/weather-desk:latest
+    container_name: weather-desk
+    ports:
+      - "8765:8765"
+    restart: unless-stopped
+    volumes:
+      - weather-data:/app/private
+
+    labels:
+      - wud.watch.digest=true
+
+volumes:
+  weather-data:
+```
+
+3. In that folder, start it in the background:
+
+```sh
+docker compose up -d
+```
+
+4. Open **http://localhost:8765/** on the same machine, or
+   `http://<address-of-the-docker-host>:8765/` from a phone, tablet or another
+   computer on your home network.
+5. On a fresh installation, choose your location in Settings and connect an
+   Ambient station if you have one, exactly as in **Start and update** above.
+
+What the compose file does:
+
+- **`ports: "8765:8765"`** publishes the dashboard on port 8765 of the Docker host.
+  To use a different port on the host, change the first number (for example
+  `"9000:8765"`).
+- **`volumes: weather-data:/app/private`** keeps everything personal in a named
+  Docker volume mounted at the application's `private` folder: saved connection,
+  settings, observations and caches. Your data survives restarts, updates and
+  recreating the container. Removing the volume (for example with
+  `docker compose down -v`) deletes it.
+- **`restart: unless-stopped`** starts the container again after a reboot or crash.
+- **`labels: wud.watch.digest=true`** is optional. It lets
+  [What's Up Docker (WUD)](https://getwud.github.io/wud/) notice when a new image
+  is published under the same tag. You can delete the `labels:` lines if you do
+  not use WUD.
+
+Common commands, run from the folder with the compose file:
+
+```sh
+docker compose logs -f weather-desk   # watch the console output (Ctrl+C to stop watching)
+docker compose pull                   # download the newest image
+docker compose up -d                  # start, or recreate the container with the new image
+docker compose stop                   # stop it (settings stay in the volume)
+docker compose down                   # remove the container (settings stay in the volume)
+```
+
+To **update**, run `docker compose pull` and then `docker compose up -d`. To stay
+on a specific release instead of the newest build, replace `:latest` with a
+release tag from the Releases page.
+
+### With Portainer
+
+1. In Portainer, choose **Stacks → Add stack** and give it a name.
+2. Paste the compose file above into the web editor.
+3. Click **Deploy the stack**.
+4. To update later, open the stack and use **Pull and redeploy** (or the image
+   recheck), then check that the container restarted.
+
+### Keeping your existing settings
+
+To move an existing Windows install to Docker, start the container once, then
+copy the **private** folder from your old application folder into it and restart:
+
+```sh
+docker cp ./private/. weather-desk:/app/private/
+docker restart weather-desk
+```
+
+Keep US and UK editions separate; do not copy a UK **private** folder into this
+container.
+
+### Notes
+
+- There is no password. Run it only on a network you trust and do not expose
+  port 8765 to the internet.
+- The container needs internet access for the weather and radio feeds; saved
+  history stays in the volume.
+- The Docker image is the same dashboard as the Windows download. The Windows
+  start files and the **Network access (optional)** section below do not apply
+  inside the container; use the published port instead.
 
 ## Startup implementation
 
@@ -495,3 +602,5 @@ Private networks only. `--allow-host NAME` adds an extra computer name.
 
 If you use your own installed Python 3.10+, start `START-WITH-INSTALLED-PYTHON-LAN.bat`
 instead, which does the same with that Python.
+
+Docker users do not need these start files; see **Run with Docker (compose)** above.
