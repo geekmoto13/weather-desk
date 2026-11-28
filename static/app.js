@@ -2,7 +2,7 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const APP_BUILD = "36-test";
+  const APP_BUILD = "37-test";
   const state = {
     settings: null,
     token: "",
@@ -1798,6 +1798,18 @@
       toast("Weather card saved as a PNG.");
     }, "image/png");
   }
+  // Safety net for dashboards left open for days: browsers slowly accumulate memory
+  // (embedded map, satellite decoder, radar loop). Reload after 6 hours, but only
+  // when nobody is mid-task: no open dialog and no focused form field.
+  function scheduleFreshStart() {
+    const started = Date.now();
+    setInterval(() => {
+      if (Date.now() - started < 6 * 3600 * 1000) return;
+      if (document.querySelector("dialog[open]")) return;
+      if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName)) return;
+      location.reload();
+    }, 60000);
+  }
   function loadRadar() {
     if (!state.settings) return;
     const station = state.settings.radarStation;
@@ -1982,6 +1994,7 @@
       setInterval(loadRadar, 300000);
       await refresh();
       setInterval(refresh, 60000);
+      scheduleFreshStart();
     } catch (error) {
       setError(error.message);
       put("updatedLabel", "Keep the local server window open.");

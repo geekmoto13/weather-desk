@@ -22,8 +22,10 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import sys
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
@@ -50,7 +52,7 @@ from timezones import local_date, validate_zone
 
 ROOT = Path(__file__).resolve().parent
 UTC = dt.timezone.utc
-BUILD = "36-test"
+BUILD = "37-test"
 DEFAULTS = {
     "title": "Shannon's Weather Desk",
     "location": "Lynn, Massachusetts",
@@ -1241,8 +1243,32 @@ class Desk:
         return result
 
 
+# A browser that closes a tab, sleeps or drops wifi mid-response is normal, not an error.
+CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+# An idle keep-alive connection timing out is also normal. Kept separate because a
+# TimeoutError inside a route can instead mean an upstream feed was slow.
+CLIENT_IDLE = CLIENT_GONE + (TimeoutError,)
+
+
+def log_failure(path, exc):
+    """Print what failed and where, never the message (it can hold URLs or keys)."""
+    frames = traceback.extract_tb(exc.__traceback__)
+    where = f"{Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else "unknown"
+    print(f"[error] GET {path} -> {type(exc).__name__} at {where}", flush=True)
+
+
+class QuietServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if issubclass(sys.exc_info()[0] or Exception, CLIENT_IDLE):
+            return
+        super().handle_error(request, client_address)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "WeatherDesk/1.0"
+    timeout = 60  # drop a stalled client instead of holding its thread forever
 
     def log_message(self, *_):
         pass  # Never log request bodies, keys, or upstream URLs.
@@ -1327,10 +1353,16 @@ class Handler(BaseHTTPRequestHandler):
             if path in routes:
                 return self.send_json(routes[path]())
             return self.send_json({"error": "Not found"}, 404)
+        except CLIENT_GONE:
+            return  # the browser went away mid-response; nothing left to send
         except WeatherError as exc:
             self.send_json({"error": str(exc)}, 502)
-        except (OSError, ValueError, TypeError, KeyError):
-            self.send_json({"error": "Could not read the dashboard data. Please retry."}, 500)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            log_failure(path, exc)
+            try:
+                self.send_json({"error": "Could not read the dashboard data. Please retry."}, 500)
+            except CLIENT_GONE:
+                pass
 
     def do_POST(self):
         if not self.allowed():
@@ -1398,7 +1430,7 @@ def lan_addresses():
 
 def create_server(host="127.0.0.1", port=8765, preview=False, data_dir=None,
                   lan=False, extra_hosts=()):
-    server = ThreadingHTTPServer((host, port), Handler)
+    server = QuietServer((host, port), Handler)
     server.desk = Desk(data_dir)
     server.lan = bool(lan)
     server.allowed_hosts = {"127.0.0.1", "localhost", "::1"}

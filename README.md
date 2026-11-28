@@ -1,11 +1,21 @@
 This build includes an Easter egg. Can you find it?
 
-# Shannon's Weather Desk — version 1.3.0 (build 36-test)
+# Shannon's Weather Desk — version 1.3.1 (build 37-test)
 screenshot: ![Screenshot](docs/screenshot.png)
 
 A local weather postcard, radar, forecast beacon, climate calendar, historical
 comparisons, sky times, tides and Radio & Space. Use an Ambient-connected personal
 station or nearby public observations. The layout and data features are retained.
+
+## What's new in 1.3.1
+
+- **Long-running stability.** Dashboards left open for many hours could slowly use up
+  browser memory and partly stop updating. The satellite lightning decoder and the
+  Blitzortung mini map are now refreshed every two hours, and the page reloads itself
+  after six hours when nobody is using a dialog or form field.
+- **Quieter, more useful server log.** A browser closing a tab mid-download no longer
+  prints long tracebacks. Real failures print one line with the endpoint, error type and
+  code location (never keys or URLs). Stalled connections are dropped after 60 seconds.
 
 ## What's new in 1.3.0
 

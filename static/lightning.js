@@ -128,7 +128,11 @@
       started = false,
       worker = null,
       workerCatalogue = "",
+      workerStartedAt = 0,
       quickTimer = null;
+    // The decoder (WebAssembly heap) and the Blitzortung map never give memory
+    // back while a tab stays open for hours, so both are recycled periodically.
+    const RECYCLE_MS = 2 * 3600 * 1000;
     function stamp(value) {
       try {
         return new Intl.DateTimeFormat("en-GB", {
@@ -184,7 +188,9 @@
     }
     function decode(catalogue) {
       if (!catalogue.files?.length) return;
+      if (worker && Date.now() - workerStartedAt > RECYCLE_MS) releaseWorker();
       if (!worker) {
+        workerStartedAt = Date.now();
         try {
           worker = new Worker("/lightning-worker.js");
         } catch {
@@ -349,6 +355,15 @@
             mapURL(getSettings(), true) || "about:blank";
       });
       refresh();
+      setInterval(() => {
+        const frame = $("lightningFrame"),
+          url = mapURL(getSettings());
+        if (!url || !frame) return;
+        frame.src = "about:blank"; // drop the old map page, then load a fresh one
+        setTimeout(() => {
+          frame.src = url;
+        }, 500);
+      }, RECYCLE_MS);
       setInterval(() => {
         if (!document.hidden) refresh();
       }, 60000);

@@ -1,0 +1,313 @@
+diff -ruN '--exclude=__pycache__' '--exclude=.git' orig_copy/README.md weather-desk-main/README.md
+--- a/README.md	2026-11-28 15:59:37.545932913 +0000
++++ b/README.md	2026-11-28 16:00:21.954217346 +0000
+@@ -1,12 +1,22 @@
+ This build includes an Easter egg. Can you find it?
+ 
+-# Shannon's Weather Desk — version 1.3.0 (build 36-test)
++# Shannon's Weather Desk — version 1.3.1 (build 37-test)
+ screenshot: ![Screenshot](docs/screenshot.png)
+ 
+ A local weather postcard, radar, forecast beacon, climate calendar, historical
+ comparisons, sky times, tides and Radio & Space. Use an Ambient-connected personal
+ station or nearby public observations. The layout and data features are retained.
+ 
++## What's new in 1.3.1
++
++- **Long-running stability.** Dashboards left open for many hours could slowly use up
++  browser memory and partly stop updating. The satellite lightning decoder and the
++  Blitzortung mini map are now refreshed every two hours, and the page reloads itself
++  after six hours when nobody is using a dialog or form field.
++- **Quieter, more useful server log.** A browser closing a tab mid-download no longer
++  prints long tracebacks. Real failures print one line with the endpoint, error type and
++  code location (never keys or URLs). Stalled connections are dropped after 60 seconds.
++
+ ## What's new in 1.3.0
+ 
+ - **Network access is back.** Start the dashboard with `START-WEATHER-DESK-LAN.bat` (or add `--lan`)
+diff -ruN '--exclude=__pycache__' '--exclude=.git' orig_copy/server.py weather-desk-main/server.py
+--- a/server.py	2026-11-28 15:59:37.552101691 +0000
++++ b/server.py	2026-11-28 16:00:12.475927019 +0000
+@@ -22,8 +22,10 @@
+ import re
+ import secrets
+ import sqlite3
++import sys
+ import threading
+ import time
++import traceback
+ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+ from urllib.error import HTTPError, URLError
+ from urllib.parse import parse_qs, quote, urlencode, urlsplit
+@@ -50,7 +52,7 @@
+ 
+ ROOT = Path(__file__).resolve().parent
+ UTC = dt.timezone.utc
+-BUILD = "36-test"
++BUILD = "37-test"
+ DEFAULTS = {
+     "title": "Shannon's Weather Desk",
+     "location": "Lynn, Massachusetts",
+@@ -1241,8 +1243,32 @@
+         return result
+ 
+ 
++# A browser that closes a tab, sleeps or drops wifi mid-response is normal, not an error.
++CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
++# An idle keep-alive connection timing out is also normal. Kept separate because a
++# TimeoutError inside a route can instead mean an upstream feed was slow.
++CLIENT_IDLE = CLIENT_GONE + (TimeoutError,)
++
++
++def log_failure(path, exc):
++    """Print what failed and where, never the message (it can hold URLs or keys)."""
++    frames = traceback.extract_tb(exc.__traceback__)
++    where = f"{Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else "unknown"
++    print(f"[error] GET {path} -> {type(exc).__name__} at {where}", flush=True)
++
++
++class QuietServer(ThreadingHTTPServer):
++    daemon_threads = True
++
++    def handle_error(self, request, client_address):
++        if issubclass(sys.exc_info()[0] or Exception, CLIENT_IDLE):
++            return
++        super().handle_error(request, client_address)
++
++
+ class Handler(BaseHTTPRequestHandler):
+     server_version = "WeatherDesk/1.0"
++    timeout = 60  # drop a stalled client instead of holding its thread forever
+ 
+     def log_message(self, *_):
+         pass  # Never log request bodies, keys, or upstream URLs.
+@@ -1327,10 +1353,16 @@
+             if path in routes:
+                 return self.send_json(routes[path]())
+             return self.send_json({"error": "Not found"}, 404)
++        except CLIENT_GONE:
++            return  # the browser went away mid-response; nothing left to send
+         except WeatherError as exc:
+             self.send_json({"error": str(exc)}, 502)
+-        except (OSError, ValueError, TypeError, KeyError):
+-            self.send_json({"error": "Could not read the dashboard data. Please retry."}, 500)
++        except (OSError, ValueError, TypeError, KeyError) as exc:
++            log_failure(path, exc)
++            try:
++                self.send_json({"error": "Could not read the dashboard data. Please retry."}, 500)
++            except CLIENT_GONE:
++                pass
+ 
+     def do_POST(self):
+         if not self.allowed():
+@@ -1398,7 +1430,7 @@
+ 
+ def create_server(host="127.0.0.1", port=8765, preview=False, data_dir=None,
+                   lan=False, extra_hosts=()):
+-    server = ThreadingHTTPServer((host, port), Handler)
++    server = QuietServer((host, port), Handler)
+     server.desk = Desk(data_dir)
+     server.lan = bool(lan)
+     server.allowed_hosts = {"127.0.0.1", "localhost", "::1"}
+diff -ruN '--exclude=__pycache__' '--exclude=.git' orig_copy/static/app.js weather-desk-main/static/app.js
+--- a/static/app.js	2026-11-28 15:59:37.552208664 +0000
++++ b/static/app.js	2026-11-28 15:59:51.792447016 +0000
+@@ -2,7 +2,7 @@
+ (() => {
+   "use strict";
+   const $ = (id) => document.getElementById(id);
+-  const APP_BUILD = "36-test";
++  const APP_BUILD = "37-test";
+   const state = {
+     settings: null,
+     token: "",
+@@ -1798,6 +1798,18 @@
+       toast("Weather card saved as a PNG.");
+     }, "image/png");
+   }
++  // Safety net for dashboards left open for days: browsers slowly accumulate memory
++  // (embedded map, satellite decoder, radar loop). Reload after 6 hours, but only
++  // when nobody is mid-task: no open dialog and no focused form field.
++  function scheduleFreshStart() {
++    const started = Date.now();
++    setInterval(() => {
++      if (Date.now() - started < 6 * 3600 * 1000) return;
++      if (document.querySelector("dialog[open]")) return;
++      if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName)) return;
++      location.reload();
++    }, 60000);
++  }
+   function loadRadar() {
+     if (!state.settings) return;
+     const station = state.settings.radarStation;
+@@ -1982,6 +1994,7 @@
+       setInterval(loadRadar, 300000);
+       await refresh();
+       setInterval(refresh, 60000);
++      scheduleFreshStart();
+     } catch (error) {
+       setError(error.message);
+       put("updatedLabel", "Keep the local server window open.");
+diff -ruN '--exclude=__pycache__' '--exclude=.git' orig_copy/static/index.html weather-desk-main/static/index.html
+--- a/static/index.html	2026-11-28 15:59:37.554847649 +0000
++++ b/static/index.html	2026-11-28 15:59:51.793504291 +0000
+@@ -8,31 +8,31 @@
+   <title>Shannon's Weather Desk</title>
+   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+   <link rel="stylesheet" href="/styles.css">
+-  <link rel="stylesheet" href="/desktop.css?v=36-test">
+-  <link rel="stylesheet" href="/climate.css?v=36-test">
+-  <script src="/astro.js?v=36-test" defer></script>
+-  <script src="/design.js?v=36-test" defer></script>
+-  <script src="/climate.js?v=36-test" defer></script>
+-  <script src="/readings.js?v=36-test" defer></script>
+-  <link rel="stylesheet" href="/alerts.css?v=36-test">
+-  <script src="/alerts.js?v=36-test" defer></script>
+-  <link rel="stylesheet" href="/past.css?v=36-test">
+-  <script src="/past.js?v=36-test" defer></script>
+-  <link rel="stylesheet" href="/radio.css?v=36-test">
+-  <script src="/radio-plots.js?v=36-test" defer></script>
+-<script src="/radio.js?v=36-test" defer></script>
+-  <link rel="stylesheet" href="/location.css?v=36-test">
+-  <script src="/location.js?v=36-test" defer></script>
+-  <script src="/calendar.js?v=36-test" defer></script>
+-  <link rel="stylesheet" href="/lightning.css?v=36-test">
+-  <script src="/lightning.js?v=36-test" defer></script>
+-  <script src="/public-stations.js?v=36-test" defer></script>
+-  <link rel="stylesheet" href="/tokyo.css?v=36-test">
+-  <script src="/tokyo.js?v=36-test" defer></script>
+-  <link rel="stylesheet" href="/overview.css?v=36-test">
+-  <link rel="stylesheet" href="/outlook.css?v=36-test">
+-  <script src="/outlook.js?v=36-test" defer></script>
+-  <script src="/app.js?v=36-test" defer></script>
++  <link rel="stylesheet" href="/desktop.css?v=37-test">
++  <link rel="stylesheet" href="/climate.css?v=37-test">
++  <script src="/astro.js?v=37-test" defer></script>
++  <script src="/design.js?v=37-test" defer></script>
++  <script src="/climate.js?v=37-test" defer></script>
++  <script src="/readings.js?v=37-test" defer></script>
++  <link rel="stylesheet" href="/alerts.css?v=37-test">
++  <script src="/alerts.js?v=37-test" defer></script>
++  <link rel="stylesheet" href="/past.css?v=37-test">
++  <script src="/past.js?v=37-test" defer></script>
++  <link rel="stylesheet" href="/radio.css?v=37-test">
++  <script src="/radio-plots.js?v=37-test" defer></script>
++<script src="/radio.js?v=37-test" defer></script>
++  <link rel="stylesheet" href="/location.css?v=37-test">
++  <script src="/location.js?v=37-test" defer></script>
++  <script src="/calendar.js?v=37-test" defer></script>
++  <link rel="stylesheet" href="/lightning.css?v=37-test">
++  <script src="/lightning.js?v=37-test" defer></script>
++  <script src="/public-stations.js?v=37-test" defer></script>
++  <link rel="stylesheet" href="/tokyo.css?v=37-test">
++  <script src="/tokyo.js?v=37-test" defer></script>
++  <link rel="stylesheet" href="/overview.css?v=37-test">
++  <link rel="stylesheet" href="/outlook.css?v=37-test">
++  <script src="/outlook.js?v=37-test" defer></script>
++  <script src="/app.js?v=37-test" defer></script>
+ </head>
+ <body data-sky="night">
+ <div class="page-shell">
+diff -ruN '--exclude=__pycache__' '--exclude=.git' orig_copy/static/lightning.js weather-desk-main/static/lightning.js
+--- a/static/lightning.js	2026-11-28 15:59:37.554912129 +0000
++++ b/static/lightning.js	2026-11-28 15:59:51.600680075 +0000
+@@ -128,7 +128,11 @@
+       started = false,
+       worker = null,
+       workerCatalogue = "",
++      workerStartedAt = 0,
+       quickTimer = null;
++    // The decoder (WebAssembly heap) and the Blitzortung map never give memory
++    // back while a tab stays open for hours, so both are recycled periodically.
++    const RECYCLE_MS = 2 * 3600 * 1000;
+     function stamp(value) {
+       try {
+         return new Intl.DateTimeFormat("en-GB", {
+@@ -184,7 +188,9 @@
+     }
+     function decode(catalogue) {
+       if (!catalogue.files?.length) return;
++      if (worker && Date.now() - workerStartedAt > RECYCLE_MS) releaseWorker();
+       if (!worker) {
++        workerStartedAt = Date.now();
+         try {
+           worker = new Worker("/lightning-worker.js");
+         } catch {
+@@ -350,6 +356,15 @@
+       });
+       refresh();
+       setInterval(() => {
++        const frame = $("lightningFrame"),
++          url = mapURL(getSettings());
++        if (!url || !frame) return;
++        frame.src = "about:blank"; // drop the old map page, then load a fresh one
++        setTimeout(() => {
++          frame.src = url;
++        }, 500);
++      }, RECYCLE_MS);
++      setInterval(() => {
+         if (!document.hidden) refresh();
+       }, 60000);
+       setInterval(() => {
+diff -ruN '--exclude=__pycache__' '--exclude=.git' orig_copy/tests/test_client_disconnect.py weather-desk-main/tests/test_client_disconnect.py
+--- a/tests/test_client_disconnect.py	1970-01-01 00:00:00.000000000 +0000
++++ b/tests/test_client_disconnect.py	2026-11-28 16:00:00.199252104 +0000
+@@ -0,0 +1,58 @@
++"""A browser that disconnects mid-response must not spam the log or hold a thread."""
++import contextlib
++import io
++from pathlib import Path
++import sys
++import tempfile
++import unittest
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++import server
++
++
++class ClientDisconnectTests(unittest.TestCase):
++    def setUp(self):
++        self.temp = tempfile.TemporaryDirectory()
++        self.server = server.create_server(port=0, data_dir=self.temp.name)
++
++    def tearDown(self):
++        self.server.desk.db.close()
++        self.server.server_close()
++        self.temp.cleanup()
++
++    def handle(self, exc):
++        err = io.StringIO()
++        with contextlib.redirect_stderr(err):
++            try:
++                raise exc
++            except Exception:
++                self.server.handle_error(None, ("192.168.0.2", 1234))
++        return err.getvalue()
++
++    def test_client_disconnects_are_silent(self):
++        for exc in (BrokenPipeError(32, "Broken pipe"), ConnectionResetError(),
++                    ConnectionAbortedError(), TimeoutError()):
++            self.assertEqual(self.handle(exc), "", type(exc).__name__)
++
++    def test_real_errors_are_still_reported(self):
++        self.assertIn("RuntimeError", self.handle(RuntimeError("real bug")))
++
++    def test_stalled_clients_time_out(self):
++        self.assertEqual(server.Handler.timeout, 60)
++
++    def test_failure_log_names_location_not_message(self):
++        out = io.StringIO()
++        try:
++            raise KeyError("https://example.invalid/?apiKey=SECRET")
++        except KeyError as exc:
++            with contextlib.redirect_stdout(out):
++                server.log_failure("/api/weather", exc)
++        text = out.getvalue()
++        self.assertIn("/api/weather", text)
++        self.assertIn("KeyError", text)
++        self.assertNotIn("SECRET", text)
++
++
++if __name__ == "__main__":
++    unittest.main()
