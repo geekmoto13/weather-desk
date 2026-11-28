@@ -52,7 +52,7 @@ from timezones import local_date, validate_zone
 
 ROOT = Path(__file__).resolve().parent
 UTC = dt.timezone.utc
-BUILD = "37-test"
+BUILD = "38-test"
 DEFAULTS = {
     "title": "Shannon's Weather Desk",
     "location": "Lynn, Massachusetts",
@@ -1250,11 +1250,25 @@ CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 CLIENT_IDLE = CLIENT_GONE + (TimeoutError,)
 
 
-def log_failure(path, exc):
+def log_failure(label, exc):
     """Print what failed and where, never the message (it can hold URLs or keys)."""
     frames = traceback.extract_tb(exc.__traceback__)
     where = f"{Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else "unknown"
-    print(f"[error] GET {path} -> {type(exc).__name__} at {where}", flush=True)
+    print(f"[error] {label} -> {type(exc).__name__} at {where}", flush=True)
+
+
+def keep_fresh(server, interval=300):
+    """Keep station data current even when no browser tab is asking.
+
+    Data is only fetched when something requests it, and a tab left in the background
+    stops asking. Without this, readings and history go stale (and leave gaps) while
+    the dashboard sits unused.
+    """
+    while not server.stop_fresh.wait(interval):
+        try:
+            server.desk.weather()
+        except Exception as exc:
+            log_failure("background refresh", exc)
 
 
 class QuietServer(ThreadingHTTPServer):
@@ -1358,7 +1372,7 @@ class Handler(BaseHTTPRequestHandler):
         except WeatherError as exc:
             self.send_json({"error": str(exc)}, 502)
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            log_failure(path, exc)
+            log_failure(f"GET {path}", exc)
             try:
                 self.send_json({"error": "Could not read the dashboard data. Please retry."}, 500)
             except CLIENT_GONE:
@@ -1431,6 +1445,7 @@ def lan_addresses():
 def create_server(host="127.0.0.1", port=8765, preview=False, data_dir=None,
                   lan=False, extra_hosts=()):
     server = QuietServer((host, port), Handler)
+    server.stop_fresh = threading.Event()
     server.desk = Desk(data_dir)
     server.lan = bool(lan)
     server.allowed_hosts = {"127.0.0.1", "localhost", "::1"}
@@ -1472,11 +1487,13 @@ def main():
         print("There is no password: use this only on a network you trust.")
     if args.open:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    threading.Thread(target=keep_fresh, args=(server,), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        server.stop_fresh.set()
         server.desk.annual_rain.cancel()
         server.desk.past_days.cancel()
         server.desk.temperature_calendar.cancel()

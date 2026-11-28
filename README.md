@@ -1,11 +1,25 @@
 This build includes an Easter egg. Can you find it?
 
-# Shannon's Weather Desk — version 1.3.1 (build 37-test)
+# Shannon's Weather Desk — version 1.3.2 (build 38-test)
 screenshot: ![Screenshot](docs/screenshot.png)
 
 A local weather postcard, radar, forecast beacon, climate calendar, historical
 comparisons, sky times, tides and Radio & Space. Use an Ambient-connected personal
 station or nearby public observations. The layout and data features are retained.
+
+## What's new in 1.3.2
+
+- **No more stale readings after a tab sits in the background.** Browsers throttle or
+  freeze tabs you are not looking at, and the server only fetched station data when a
+  page asked for it, so readings aged past the stale limit and left gaps in the history.
+  The server now refreshes in the background every five minutes, even with no browser
+  open, so the dashboard is current the moment you switch back to it.
+- **The page catches up straight away.** Returning to a hidden tab, restoring it from the
+  back/forward cache or regaining the network now refreshes immediately instead of
+  waiting for the next timer.
+- **A stuck request can no longer freeze updates.** A refresh attempt older than two
+  minutes is abandoned and replaced, so one request that never finishes cannot stop
+  every later update until you reload the page.
 
 ## What's new in 1.3.1
 

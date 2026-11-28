@@ -2,7 +2,7 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const APP_BUILD = "37-test";
+  const APP_BUILD = "38-test";
   const state = {
     settings: null,
     token: "",
@@ -1254,11 +1254,22 @@
   }
   function refresh() {
     alertPanel?.refresh();
-    if (state.refreshPromise) return state.refreshPromise;
-    state.refreshPromise = refreshOnce().finally(() => {
-      state.refreshPromise = null;
+    // One refresh at a time, but never let a single stuck request block every later
+    // refresh: an attempt older than two minutes is abandoned and replaced.
+    if (state.refreshPromise && Date.now() - state.refreshStartedAt < 120000)
+      return state.refreshPromise;
+    state.refreshStartedAt = Date.now();
+    const current = refreshOnce().finally(() => {
+      if (state.refreshPromise === current) state.refreshPromise = null;
     });
-    return state.refreshPromise;
+    state.refreshPromise = current;
+    return current;
+  }
+  // A tab that sat in the background (browsers throttle or freeze it) shows an old
+  // reading. Catch up the moment it is visible or the network returns.
+  function refreshIfOld() {
+    if (!state.settings || document.hidden) return;
+    if (Date.now() - (state.lastRefreshAt || 0) >= 30000) refresh();
   }
   async function refreshOnce() {
     state.refreshing = true;
@@ -1266,6 +1277,7 @@
     put("refreshBtn", "↻ Updating…");
     try {
       state.weather = await api("/api/weather");
+      state.lastRefreshAt = Date.now();
       state.transportError = null;
       displayWeather();
       schedulePublicPoll();
@@ -2069,8 +2081,11 @@
     if (!document.hidden) {
       if (Date.now() - state.radarLastAttempt >= 300000) loadRadar();
       alertPanel?.refresh();
+      refreshIfOld();
     }
   });
+  window.addEventListener("pageshow", refreshIfOld);
+  window.addEventListener("online", refreshIfOld);
   document
     .querySelectorAll("[data-close]")
     .forEach((btn) =>

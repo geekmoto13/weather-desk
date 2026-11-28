@@ -47,7 +47,7 @@ class ClientDisconnectTests(unittest.TestCase):
             raise KeyError("https://example.invalid/?apiKey=SECRET")
         except KeyError as exc:
             with contextlib.redirect_stdout(out):
-                server.log_failure("/api/weather", exc)
+                server.log_failure("GET /api/weather", exc)
         text = out.getvalue()
         self.assertIn("/api/weather", text)
         self.assertIn("KeyError", text)
