@@ -4,3 +4,4 @@
    runtime/windows-x64/
 weather-desk.tar
 weather-desk2.tar
+*.patch

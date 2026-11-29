@@ -12,6 +12,7 @@ on:
       - ".gitattributes"
       - "*.bat"
       - "*.command"
+      - "*.patch"
       - "tests/**"
       - "runtime/**"
       - "docs/**"
